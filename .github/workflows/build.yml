@@ -1,0 +1,98 @@
+name: Build IPA 5013
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Comprobar entorno
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          swift --version
+
+      - name: Preparar proyecto
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p proyecto
+
+          ZIP_FILE=$(find . -maxdepth 1 -type f -name "*.zip" -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "No se encontró el ZIP."
+            exit 1
+          fi
+
+          unzip -q "$ZIP_FILE" -d proyecto
+
+          PROJECT=$(find proyecto -type d -name "ThreeOneOSSix.xcodeproj" -print -quit)
+
+          if [ -z "$PROJECT" ]; then
+            echo "No se encontró ThreeOneOSSix.xcodeproj"
+            exit 1
+          fi
+
+          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+          echo "Proyecto encontrado: $PROJECT"
+
+      - name: Verificar esquema
+        run: |
+          set -euo pipefail
+          xcodebuild -list -project "$PROJECT"
+
+      - name: Compilar aplicación
+        run: |
+          set -euo pipefail
+
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme 3106 \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Crear IPA 5013
+        run: |
+          set -euo pipefail
+
+          APP_DIR="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos"
+          APP_PATH="$APP_DIR/3106.app"
+
+          if [ ! -d "$APP_PATH" ]; then
+            echo "No se encontró la aplicación compilada."
+            ls -la "$APP_DIR"
+            exit 1
+          fi
+
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+
+          ditto -c -k --sequesterRsrc --keepParent Payload 5013.ipa
+
+          test -s 5013.ipa
+          echo "IPA 5013 generado correctamente."
+
+      - name: Subir IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: 5013-IPA
+          path: 5013.ipa
+          if-no-files-found: error
